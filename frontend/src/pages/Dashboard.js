@@ -1,71 +1,166 @@
-// src/pages/Dashboard.js
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { io } from 'socket.io-client';
 import toast from 'react-hot-toast';
+import {
+  Activity,
+  AlertTriangle,
+  Bell,
+  Camera,
+  Check,
+  Download,
+  Edit3,
+  FileText,
+  LogOut,
+  Network,
+  Plus,
+  RefreshCw,
+  Save,
+  Settings,
+  Shield,
+  Trash2,
+  UserCog,
+  Users,
+  X
+} from 'lucide-react';
 import api from '../services/api';
 import { useAuth } from '../context/AuthContext';
 
-// ─── Sub-components ───────────────────────────────────────────────────────────
+const SOCKET_URL = process.env.REACT_APP_SOCKET_URL || 'http://localhost:5000';
 
-function CameraCard({ camera }) {
-  const isOnline = camera.status === 'ONLINE';
+const blankCamera = { name: '', ip_address: '', location: '' };
+const blankUser = { name: '', email: '', password: '', role: 'viewer' };
+
+const severityColor = {
+  CRITICAL: '#ef4444',
+  HIGH: '#f97316',
+  MEDIUM: '#eab308',
+  LOW: '#22c55e'
+};
+
+function IconButton({ title, children, onClick, danger = false, disabled = false }) {
   return (
-    <div style={{ ...styles.card, borderColor: isOnline ? '#22c55e' : '#ef4444' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-        <span style={{ fontWeight: 700, color: '#f0f4ff', fontSize: 15 }}>{camera.name}</span>
-        <span style={{ ...styles.badge, background: isOnline ? '#14532d' : '#450a0a', color: isOnline ? '#22c55e' : '#ef4444' }}>
-          {isOnline ? '● ONLINE' : '● OFFLINE'}
-        </span>
+    <button
+      title={title}
+      aria-label={title}
+      onClick={onClick}
+      disabled={disabled}
+      style={{ ...styles.iconButton, ...(danger ? styles.iconDanger : {}), ...(disabled ? styles.disabled : {}) }}
+    >
+      {children}
+    </button>
+  );
+}
+
+function StatTile({ icon: Icon, label, value, color }) {
+  return (
+    <div style={styles.statCard}>
+      <div style={{ ...styles.statIcon, color }}><Icon size={20} /></div>
+      <div>
+        <div style={styles.statValue}>{value}</div>
+        <div style={styles.statLabel}>{label}</div>
       </div>
-      <p style={{ color: '#4a5568', fontSize: 13, marginTop: 6, fontFamily: 'monospace' }}>{camera.ip_address}</p>
-      {camera.location && <p style={{ color: '#6b7280', fontSize: 12, marginTop: 4 }}>📍 {camera.location}</p>}
-      <p style={{ color: '#374151', fontSize: 11, marginTop: 8 }}>
-        Last checked: {camera.last_checked ? new Date(camera.last_checked).toLocaleTimeString() : 'Never'}
-      </p>
     </div>
   );
 }
 
-function AlertRow({ alert }) {
-  const colors = { CRITICAL: '#ef4444', HIGH: '#f97316', MEDIUM: '#eab308', LOW: '#22c55e' };
-  const color  = colors[alert.severity] || '#6b7280';
+function CameraCard({ camera, canOperate, isAdmin, onEdit, onDelete }) {
+  const online = camera.status === 'ONLINE';
   return (
-    <div style={{ ...styles.row, borderLeft: `3px solid ${color}` }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 12 }}>
-        <span style={{ color: '#f0f4ff', fontSize: 14, fontWeight: 600 }}>{alert.type.replace(/_/g, ' ')}</span>
-        <span style={{ color, fontSize: 12, fontFamily: 'monospace', whiteSpace: 'nowrap' }}>{alert.severity}</span>
+    <div style={{ ...styles.itemCard, borderColor: online ? '#22543d' : '#5b1f24' }}>
+      <div style={styles.rowBetween}>
+        <div style={styles.itemTitleWrap}>
+          <Camera size={18} color={online ? '#22c55e' : '#ef4444'} />
+          <span style={styles.itemTitle}>{camera.name}</span>
+        </div>
+        <span style={{ ...styles.statusPill, color: online ? '#22c55e' : '#ef4444' }}>{camera.status}</span>
       </div>
-      <p style={{ color: '#9ca3af', fontSize: 13, marginTop: 4 }}>{alert.message}</p>
-      <p style={{ color: '#374151', fontSize: 11, marginTop: 4 }}>{new Date(alert.sent_at).toLocaleString()}</p>
+      <div style={styles.metaLine}>{camera.ip_address}</div>
+      <div style={styles.metaLine}>{camera.location || 'Unassigned location'}</div>
+      <div style={styles.subtleLine}>
+        Last checked: {camera.last_checked ? new Date(camera.last_checked).toLocaleString() : 'Never'}
+      </div>
+      {(canOperate || isAdmin) && (
+        <div style={styles.actions}>
+          {canOperate && <IconButton title="Edit camera" onClick={() => onEdit(camera)}><Edit3 size={16} /></IconButton>}
+          {isAdmin && <IconButton title="Delete camera" danger onClick={() => onDelete(camera.id)}><Trash2 size={16} /></IconButton>}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function AlertRow({ alert, onAcknowledge }) {
+  const color = severityColor[alert.severity] || '#94a3b8';
+  return (
+    <div style={{ ...styles.rowCard, borderLeftColor: color }}>
+      <div style={styles.rowBetween}>
+        <div style={styles.itemTitleWrap}>
+          <AlertTriangle size={17} color={color} />
+          <span style={styles.itemTitle}>{String(alert.type || '').replace(/_/g, ' ')}</span>
+        </div>
+        <span style={{ ...styles.statusPill, color }}>{alert.severity}</span>
+      </div>
+      <div style={styles.message}>{alert.message}</div>
+      <div style={styles.rowBetween}>
+        <div style={styles.subtleLine}>{new Date(alert.sent_at || alert.timestamp).toLocaleString()}</div>
+        {!alert.acknowledged && (
+          <button style={styles.smallButton} onClick={() => onAcknowledge(alert.id)}>
+            <Check size={15} /> Acknowledge
+          </button>
+        )}
+      </div>
     </div>
   );
 }
 
 function NetworkRow({ item }) {
-  const colors = { HIGH: '#f97316', CRITICAL: '#ef4444', MEDIUM: '#eab308', LOW: '#22c55e' };
+  const color = severityColor[item.severity] || '#94a3b8';
   return (
-    <div style={styles.row}>
-      <div style={{ display: 'flex', justifyContent: 'space-between' }}>
-        <span style={{ color: '#f0f4ff', fontSize: 14, fontFamily: 'monospace' }}>{item.event_type}</span>
-        <span style={{ color: colors[item.severity], fontSize: 12 }}>{item.severity}</span>
+    <div style={{ ...styles.rowCard, borderLeftColor: color }}>
+      <div style={styles.rowBetween}>
+        <div style={styles.itemTitleWrap}>
+          <Network size={17} color={color} />
+          <span style={styles.itemTitle}>{item.event_type}</span>
+        </div>
+        <span style={{ ...styles.statusPill, color }}>{item.severity}</span>
       </div>
-      <p style={{ color: '#6b7280', fontSize: 12, marginTop: 4 }}>Source: {item.source_ip || 'Unknown'}</p>
-      {item.details && <p style={{ color: '#4b5563', fontSize: 12 }}>{item.details}</p>}
+      <div style={styles.metaLine}>Source: {item.source_ip || 'Unknown'}</div>
+      {item.details && <div style={styles.message}>{item.details}</div>}
+      <div style={styles.subtleLine}>{new Date(item.timestamp).toLocaleString()}</div>
     </div>
   );
 }
 
-// ─── Main Dashboard ───────────────────────────────────────────────────────────
 export default function Dashboard() {
-  const { user, logout }          = useAuth();
-  const [tab, setTab]             = useState('cameras');
-  const [cameras, setCameras]     = useState([]);
-  const [alerts, setAlerts]       = useState([]);
-  const [network, setNetwork]     = useState([]);
-  const [summary, setSummary]     = useState({});
-  const [loading, setLoading]     = useState(false);
-  const [showAddCam, setShowAddCam] = useState(false);
-  const [newCam, setNewCam]       = useState({ name: '', ip_address: '', location: '' });
+  const { user, logout } = useAuth();
+  const isAdmin = user?.role === 'admin';
+  const canOperate = user?.role === 'admin' || user?.role === 'operator';
+
+  const [tab, setTab] = useState('cameras');
+  const [loading, setLoading] = useState(false);
+  const [summary, setSummary] = useState({});
+  const [cameras, setCameras] = useState([]);
+  const [alerts, setAlerts] = useState([]);
+  const [network, setNetwork] = useState([]);
+  const [users, setUsers] = useState([]);
+  const [configs, setConfigs] = useState([]);
+
+  const [showCameraForm, setShowCameraForm] = useState(false);
+  const [editingCameraId, setEditingCameraId] = useState(null);
+  const [cameraDraft, setCameraDraft] = useState(blankCamera);
+  const [userDraft, setUserDraft] = useState(blankUser);
+
+  const tabs = useMemo(() => {
+    const base = [
+      { id: 'cameras', label: 'Cameras', icon: Camera },
+      { id: 'alerts', label: 'Alerts', icon: Bell },
+      { id: 'network', label: 'Network', icon: Network }
+    ];
+    if (canOperate) base.push({ id: 'reports', label: 'Reports', icon: FileText });
+    if (canOperate) base.push({ id: 'rules', label: 'Alert Rules', icon: Settings });
+    if (isAdmin) base.push({ id: 'users', label: 'Users', icon: Users });
+    return base;
+  }, [canOperate, isAdmin]);
 
   const fetchData = useCallback(async () => {
     setLoading(true);
@@ -76,198 +171,349 @@ export default function Dashboard() {
         api.get('/network/activity?limit=50'),
         api.get('/reports/summary')
       ]);
+
       setCameras(camRes.data);
       setAlerts(alertRes.data);
       setNetwork(netRes.data);
       setSummary(sumRes.data);
+
+      if (canOperate) {
+        const configRes = await api.get('/alerts/config');
+        setConfigs(configRes.data);
+      }
+
+      if (isAdmin) {
+        const usersRes = await api.get('/users');
+        setUsers(usersRes.data);
+      }
     } catch (err) {
-      toast.error('Failed to load data');
+      toast.error(err.response?.data?.error || 'Failed to load dashboard data');
     } finally {
       setLoading(false);
     }
+  }, [canOperate, isAdmin]);
+
+  useEffect(() => { fetchData(); }, [fetchData]);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      api.get('/cameras').then((res) => setCameras(res.data)).catch(() => {});
+    }, 6000);
+    return () => clearInterval(interval);
   }, []);
 
   useEffect(() => {
-    fetchData();
-    // Refresh camera statuses every 6 seconds
-    const interval = setInterval(() => { api.get('/cameras').then(r => setCameras(r.data)).catch(() => {}); }, 6000);
-    return () => clearInterval(interval);
-  }, [fetchData]);
-
-  // Real-time alerts via WebSocket
-  useEffect(() => {
-    const socket = io('http://localhost:5000');
+    const socket = io(SOCKET_URL);
     socket.on('new_alert', (alert) => {
-      setAlerts(prev => [alert, ...prev.slice(0, 49)]);
-      const color = { CRITICAL: '🔴', HIGH: '🟠', MEDIUM: '🟡', LOW: '🟢' }[alert.severity] || '🔔';
-      toast.error(`${color} ${alert.type.replace(/_/g, ' ')}: ${alert.message}`, { duration: 6000 });
+      setAlerts((prev) => [alert, ...prev.slice(0, 49)]);
+      toast.error(`${String(alert.type || '').replace(/_/g, ' ')}: ${alert.message}`, { duration: 6000 });
     });
     return () => socket.disconnect();
   }, []);
 
-  const addCamera = async () => {
+  const resetCameraForm = () => {
+    setEditingCameraId(null);
+    setCameraDraft(blankCamera);
+    setShowCameraForm(false);
+  };
+
+  const saveCamera = async () => {
     try {
-      await api.post('/cameras', newCam);
-      toast.success('Camera added!');
-      setShowAddCam(false);
-      setNewCam({ name: '', ip_address: '', location: '' });
+      if (editingCameraId) {
+        await api.put(`/cameras/${editingCameraId}`, cameraDraft);
+        toast.success('Camera updated');
+      } else {
+        await api.post('/cameras', cameraDraft);
+        toast.success('Camera added');
+      }
+      resetCameraForm();
       fetchData();
-    } catch (err) { toast.error(err.response?.data?.error || 'Failed to add camera'); }
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Camera save failed');
+    }
   };
 
-  const downloadReport = (format) => {
-    const token = localStorage.getItem('token');
-    window.open(`/api/reports/export?format=${format}`, '_blank');
+  const editCamera = (camera) => {
+    setEditingCameraId(camera.id);
+    setCameraDraft({ name: camera.name, ip_address: camera.ip_address, location: camera.location || '' });
+    setShowCameraForm(true);
   };
 
-  const TABS = [
-    { id: 'cameras',  label: '📷 Cameras' },
-    { id: 'alerts',   label: '🚨 Alerts' },
-    { id: 'network',  label: '🌐 Network' },
-    { id: 'reports',  label: '📊 Reports' },
-  ];
+  const deleteCamera = async (id) => {
+    if (!window.confirm('Delete this camera?')) return;
+    try {
+      await api.delete(`/cameras/${id}`);
+      toast.success('Camera deleted');
+      fetchData();
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Delete failed');
+    }
+  };
+
+  const acknowledgeAlert = async (id) => {
+    try {
+      await api.put(`/alerts/${id}/acknowledge`);
+      setAlerts((prev) => prev.map((alert) => alert.id === id ? { ...alert, acknowledged: true } : alert));
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Could not acknowledge alert');
+    }
+  };
+
+  const downloadReport = async (format) => {
+    try {
+      const res = await api.get(`/reports/export?format=${format}`, { responseType: 'blob' });
+      const url = window.URL.createObjectURL(new Blob([res.data]));
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = `cctv-report.${format}`;
+      link.click();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Report download failed');
+    }
+  };
+
+  const createUser = async () => {
+    try {
+      await api.post('/users', userDraft);
+      toast.success('User created');
+      setUserDraft(blankUser);
+      fetchData();
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'User creation failed');
+    }
+  };
+
+  const updateUser = async (id, updates) => {
+    try {
+      await api.put(`/users/${id}`, updates);
+      fetchData();
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'User update failed');
+    }
+  };
+
+  const deleteUser = async (id) => {
+    if (!window.confirm('Delete this user?')) return;
+    try {
+      await api.delete(`/users/${id}`);
+      toast.success('User deleted');
+      fetchData();
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'User delete failed');
+    }
+  };
+
+  const updateConfig = async (config, patch) => {
+    try {
+      await api.put(`/alerts/config/${config.alert_type}`, { ...config, ...patch });
+      fetchData();
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Alert rule update failed');
+    }
+  };
 
   return (
     <div style={styles.page}>
-      {/* Header */}
       <header style={styles.header}>
-        <div>
-          <h1 style={styles.headerTitle}>🔒 CCTV Monitor</h1>
-          <p style={styles.headerSub}>Smart Security Dashboard</p>
+        <div style={styles.brand}>
+          <Shield size={28} color="#00e5ff" />
+          <div>
+            <h1 style={styles.title}>Vision Guard</h1>
+            <div style={styles.subtitle}>Smart CCTV Monitoring System</div>
+          </div>
         </div>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16 }}>
-          <span style={styles.userBadge}>{user?.role?.toUpperCase()}</span>
-          <span style={{ color: '#9ca3af', fontSize: 14 }}>{user?.name}</span>
-          <button style={styles.logoutBtn} onClick={logout}>Logout</button>
+        <div style={styles.headerActions}>
+          <span style={styles.rolePill}>{user?.role}</span>
+          <span style={styles.userName}>{user?.name}</span>
+          <IconButton title="Refresh dashboard" onClick={fetchData} disabled={loading}><RefreshCw size={16} /></IconButton>
+          <button style={styles.logoutButton} onClick={logout}><LogOut size={16} /> Logout</button>
         </div>
       </header>
 
-      {/* Summary Stats */}
-      <div style={styles.statsRow}>
-        {[
-          { label: 'Total Cameras',  value: summary.totalCameras   || 0, color: '#00e5ff' },
-          { label: 'Offline Now',    value: summary.offlineCameras  || 0, color: '#ef4444' },
-          { label: 'Total Alerts',   value: summary.totalAlerts    || 0, color: '#f97316' },
-          { label: 'Critical Alerts',value: summary.criticalAlerts || 0, color: '#dc2626' },
-        ].map(s => (
-          <div key={s.label} style={styles.statCard}>
-            <div style={{ ...styles.statNum, color: s.color }}>{s.value}</div>
-            <div style={styles.statLabel}>{s.label}</div>
-          </div>
-        ))}
-      </div>
+      <main style={styles.main}>
+        <section style={styles.stats}>
+          <StatTile icon={Camera} label="Total Cameras" value={summary.totalCameras || 0} color="#00e5ff" />
+          <StatTile icon={AlertTriangle} label="Offline Now" value={summary.offlineCameras || 0} color="#ef4444" />
+          <StatTile icon={Bell} label="Total Alerts" value={summary.totalAlerts || 0} color="#f97316" />
+          <StatTile icon={Activity} label="Critical Alerts" value={summary.criticalAlerts || 0} color="#dc2626" />
+        </section>
 
-      {/* Tabs */}
-      <div style={styles.tabs}>
-        {TABS.map(t => (
-          <button key={t.id} style={{ ...styles.tab, ...(tab === t.id ? styles.tabActive : {}) }}
-            onClick={() => setTab(t.id)}>{t.label}
-          </button>
-        ))}
-      </div>
+        <nav style={styles.tabs}>
+          {tabs.map(({ id, label, icon: Icon }) => (
+            <button key={id} style={{ ...styles.tab, ...(tab === id ? styles.tabActive : {}) }} onClick={() => setTab(id)}>
+              <Icon size={16} /> {label}
+            </button>
+          ))}
+        </nav>
 
-      {/* Content */}
-      <div style={styles.content}>
+        <section style={styles.panel}>
+          {tab === 'cameras' && (
+            <>
+              <div style={styles.sectionHead}>
+                <h2 style={styles.sectionTitle}>Camera Status</h2>
+                {canOperate && (
+                  <button style={styles.primaryButton} onClick={() => { setShowCameraForm(true); setEditingCameraId(null); setCameraDraft(blankCamera); }}>
+                    <Plus size={16} /> Add Camera
+                  </button>
+                )}
+              </div>
 
-        {/* CAMERAS TAB */}
-        {tab === 'cameras' && (
-          <div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-              <h2 style={styles.sectionTitle}>Camera Status</h2>
-              {(user?.role === 'admin' || user?.role === 'operator') && (
-                <button style={styles.addBtn} onClick={() => setShowAddCam(!showAddCam)}>+ Add Camera</button>
-              )}
-            </div>
-            {showAddCam && (
-              <div style={styles.addForm}>
-                <input style={styles.input} placeholder="Camera name" value={newCam.name} onChange={e => setNewCam({...newCam, name: e.target.value})} />
-                <input style={styles.input} placeholder="IP Address (e.g. 192.168.1.10)" value={newCam.ip_address} onChange={e => setNewCam({...newCam, ip_address: e.target.value})} />
-                <input style={styles.input} placeholder="Location (optional)" value={newCam.location} onChange={e => setNewCam({...newCam, location: e.target.value})} />
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button style={styles.addBtn} onClick={addCamera}>Save</button>
-                  <button style={styles.cancelBtn} onClick={() => setShowAddCam(false)}>Cancel</button>
+              {showCameraForm && (
+                <div style={styles.formBar}>
+                  <input style={styles.input} placeholder="Camera name" value={cameraDraft.name} onChange={(e) => setCameraDraft({ ...cameraDraft, name: e.target.value })} />
+                  <input style={styles.input} placeholder="IP address" value={cameraDraft.ip_address} onChange={(e) => setCameraDraft({ ...cameraDraft, ip_address: e.target.value })} />
+                  <input style={styles.input} placeholder="Location" value={cameraDraft.location} onChange={(e) => setCameraDraft({ ...cameraDraft, location: e.target.value })} />
+                  <button style={styles.primaryButton} onClick={saveCamera}><Save size={16} /> Save</button>
+                  <IconButton title="Cancel" onClick={resetCameraForm}><X size={16} /></IconButton>
                 </div>
-              </div>
-            )}
-            {cameras.length === 0 ? (
-              <p style={{ color: '#4a5568', textAlign: 'center', padding: 40 }}>No cameras added yet. Click "+ Add Camera" to start.</p>
-            ) : (
+              )}
+
               <div style={styles.grid}>
-                {cameras.map(c => <CameraCard key={c.id} camera={c} />)}
+                {cameras.map((camera) => (
+                  <CameraCard
+                    key={camera.id}
+                    camera={camera}
+                    canOperate={canOperate}
+                    isAdmin={isAdmin}
+                    onEdit={editCamera}
+                    onDelete={deleteCamera}
+                  />
+                ))}
               </div>
-            )}
-          </div>
-        )}
+              {cameras.length === 0 && <div style={styles.empty}>No cameras found.</div>}
+            </>
+          )}
 
-        {/* ALERTS TAB */}
-        {tab === 'alerts' && (
-          <div>
-            <h2 style={styles.sectionTitle}>Recent Alerts ({alerts.length})</h2>
-            {alerts.length === 0
-              ? <p style={{ color: '#4a5568', padding: 40, textAlign: 'center' }}>No alerts found.</p>
-              : alerts.map((a, i) => <AlertRow key={i} alert={a} />)
-            }
-          </div>
-        )}
+          {tab === 'alerts' && (
+            <>
+              <div style={styles.sectionHead}><h2 style={styles.sectionTitle}>Security Alerts</h2></div>
+              {alerts.map((alert) => <AlertRow key={alert.id} alert={alert} onAcknowledge={acknowledgeAlert} />)}
+              {alerts.length === 0 && <div style={styles.empty}>No alerts found.</div>}
+            </>
+          )}
 
-        {/* NETWORK TAB */}
-        {tab === 'network' && (
-          <div>
-            <h2 style={styles.sectionTitle}>Network Activity ({network.length})</h2>
-            {network.length === 0
-              ? <p style={{ color: '#4a5568', padding: 40, textAlign: 'center' }}>No suspicious activity detected.</p>
-              : network.map((n, i) => <NetworkRow key={i} item={n} />)
-            }
-          </div>
-        )}
+          {tab === 'network' && (
+            <>
+              <div style={styles.sectionHead}><h2 style={styles.sectionTitle}>Network Activity</h2></div>
+              {network.map((item) => <NetworkRow key={item.id} item={item} />)}
+              {network.length === 0 && <div style={styles.empty}>No network activity found.</div>}
+            </>
+          )}
 
-        {/* REPORTS TAB */}
-        {tab === 'reports' && (
-          <div>
-            <h2 style={styles.sectionTitle}>Export Reports</h2>
-            <div style={styles.reportCards}>
-              <div style={styles.reportCard}>
-                <h3 style={{ color: '#f0f4ff' }}>📄 CSV Report</h3>
-                <p style={{ color: '#6b7280', fontSize: 14, marginTop: 8 }}>Download all alerts as a spreadsheet (Excel compatible)</p>
-                <button style={styles.addBtn} onClick={() => downloadReport('csv')} >Download CSV</button>
+          {tab === 'reports' && canOperate && (
+            <>
+              <div style={styles.sectionHead}><h2 style={styles.sectionTitle}>Reports</h2></div>
+              <div style={styles.reportGrid}>
+                <button style={styles.reportButton} onClick={() => downloadReport('csv')}><Download size={18} /> Download CSV</button>
+                <button style={styles.reportButton} onClick={() => downloadReport('pdf')}><Download size={18} /> Download PDF</button>
               </div>
-              <div style={styles.reportCard}>
-                <h3 style={{ color: '#f0f4ff' }}>📋 PDF Report</h3>
-                <p style={{ color: '#6b7280', fontSize: 14, marginTop: 8 }}>Download a formatted PDF report of all alerts and events</p>
-                <button style={styles.addBtn} onClick={() => downloadReport('pdf')}>Download PDF</button>
+            </>
+          )}
+
+          {tab === 'rules' && canOperate && (
+            <>
+              <div style={styles.sectionHead}><h2 style={styles.sectionTitle}>Alert Rules</h2></div>
+              {configs.map((config) => (
+                <div key={config.id} style={styles.ruleRow}>
+                  <div>
+                    <div style={styles.itemTitle}>{config.alert_type.replace(/_/g, ' ')}</div>
+                    <div style={styles.metaLine}>Email {config.email_enabled ? 'on' : 'off'} | Live {config.socket_enabled ? 'on' : 'off'}</div>
+                  </div>
+                  <select style={styles.select} value={config.severity} disabled={!isAdmin} onChange={(e) => updateConfig(config, { severity: e.target.value })}>
+                    {Object.keys(severityColor).map((severity) => <option key={severity} value={severity}>{severity}</option>)}
+                  </select>
+                  <label style={styles.toggle}><input type="checkbox" checked={config.enabled} disabled={!isAdmin} onChange={(e) => updateConfig(config, { enabled: e.target.checked })} /> Enabled</label>
+                  <label style={styles.toggle}><input type="checkbox" checked={config.email_enabled} disabled={!isAdmin} onChange={(e) => updateConfig(config, { email_enabled: e.target.checked })} /> Email</label>
+                  <label style={styles.toggle}><input type="checkbox" checked={config.socket_enabled} disabled={!isAdmin} onChange={(e) => updateConfig(config, { socket_enabled: e.target.checked })} /> Live</label>
+                </div>
+              ))}
+            </>
+          )}
+
+          {tab === 'users' && isAdmin && (
+            <>
+              <div style={styles.sectionHead}><h2 style={styles.sectionTitle}>Users and Roles</h2></div>
+              <div style={styles.formBar}>
+                <input style={styles.input} placeholder="Name" value={userDraft.name} onChange={(e) => setUserDraft({ ...userDraft, name: e.target.value })} />
+                <input style={styles.input} placeholder="Email" value={userDraft.email} onChange={(e) => setUserDraft({ ...userDraft, email: e.target.value })} />
+                <input style={styles.input} type="password" placeholder="Password" value={userDraft.password} onChange={(e) => setUserDraft({ ...userDraft, password: e.target.value })} />
+                <select style={styles.select} value={userDraft.role} onChange={(e) => setUserDraft({ ...userDraft, role: e.target.value })}>
+                  <option value="viewer">viewer</option>
+                  <option value="operator">operator</option>
+                  <option value="admin">admin</option>
+                </select>
+                <button style={styles.primaryButton} onClick={createUser}><UserCog size={16} /> Create</button>
               </div>
-            </div>
-          </div>
-        )}
-      </div>
+
+              {users.map((account) => (
+                <div key={account.id} style={styles.userRow}>
+                  <div>
+                    <div style={styles.itemTitle}>{account.name}</div>
+                    <div style={styles.metaLine}>{account.email}</div>
+                  </div>
+                  <select style={styles.select} value={account.role} onChange={(e) => updateUser(account.id, { role: e.target.value })}>
+                    <option value="viewer">viewer</option>
+                    <option value="operator">operator</option>
+                    <option value="admin">admin</option>
+                  </select>
+                  <label style={styles.toggle}><input type="checkbox" checked={account.is_active} onChange={(e) => updateUser(account.id, { is_active: e.target.checked })} /> Active</label>
+                  <IconButton title="Delete user" danger onClick={() => deleteUser(account.id)}><Trash2 size={16} /></IconButton>
+                </div>
+              ))}
+            </>
+          )}
+        </section>
+      </main>
     </div>
   );
 }
 
 const styles = {
-  page:         { minHeight: '100vh', background: '#0a0c10', color: '#c9d1e0', fontFamily: 'system-ui, sans-serif' },
-  header:       { background: '#111318', borderBottom: '1px solid #1e2330', padding: '16px 32px', display: 'flex', justifyContent: 'space-between', alignItems: 'center' },
-  headerTitle:  { color: '#f0f4ff', margin: 0, fontSize: 20, fontFamily: 'monospace' },
-  headerSub:    { color: '#4a5568', margin: 0, fontSize: 12 },
-  userBadge:    { background: '#1e2330', color: '#00e5ff', padding: '3px 10px', borderRadius: 4, fontSize: 11, fontFamily: 'monospace' },
-  logoutBtn:    { background: 'transparent', border: '1px solid #374151', color: '#9ca3af', borderRadius: 6, padding: '6px 14px', cursor: 'pointer', fontSize: 13 },
-  statsRow:     { display: 'flex', gap: 16, padding: '24px 32px', flexWrap: 'wrap' },
-  statCard:     { background: '#111318', border: '1px solid #1e2330', borderRadius: 10, padding: '16px 24px', flex: 1, minWidth: 120 },
-  statNum:      { fontSize: 32, fontWeight: 800, fontFamily: 'monospace' },
-  statLabel:    { color: '#4a5568', fontSize: 13, marginTop: 4 },
-  tabs:         { display: 'flex', gap: 4, padding: '0 32px', borderBottom: '1px solid #1e2330' },
-  tab:          { background: 'transparent', border: 'none', borderBottom: '2px solid transparent', color: '#6b7280', padding: '12px 20px', cursor: 'pointer', fontSize: 14, transition: 'all 0.2s' },
-  tabActive:    { color: '#00e5ff', borderBottomColor: '#00e5ff' },
-  content:      { padding: '28px 32px' },
-  sectionTitle: { color: '#f0f4ff', fontSize: 18, marginBottom: 20, fontFamily: 'monospace' },
-  grid:         { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 16 },
-  card:         { background: '#111318', border: '1px solid', borderRadius: 10, padding: '16px 18px' },
-  row:          { background: '#111318', border: '1px solid #1e2330', borderRadius: 8, padding: '14px 18px', marginBottom: 10, borderLeft: '3px solid #374151' },
-  badge:        { fontSize: 11, padding: '3px 10px', borderRadius: 4, fontFamily: 'monospace' },
-  addBtn:       { background: '#00e5ff', color: '#0a0c10', border: 'none', borderRadius: 6, padding: '8px 18px', cursor: 'pointer', fontWeight: 700, fontSize: 13, marginTop: 12 },
-  cancelBtn:    { background: 'transparent', color: '#6b7280', border: '1px solid #374151', borderRadius: 6, padding: '8px 18px', cursor: 'pointer', fontSize: 13, marginTop: 12 },
-  addForm:      { background: '#111318', border: '1px solid #1e2330', borderRadius: 10, padding: 20, marginBottom: 24, display: 'flex', flexDirection: 'column', gap: 10, maxWidth: 420 },
-  input:        { background: '#0a0c10', border: '1px solid #1e2330', borderRadius: 6, padding: '10px 14px', color: '#c9d1e0', fontSize: 14, outline: 'none' },
-  reportCards:  { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 },
-  reportCard:   { background: '#111318', border: '1px solid #1e2330', borderRadius: 10, padding: '24px' },
+  page: { minHeight: '100vh', background: '#0a0c10', color: '#d6deed', fontFamily: 'Inter, system-ui, sans-serif' },
+  header: { minHeight: 72, padding: '14px 28px', background: '#111318', borderBottom: '1px solid #232838', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 20, flexWrap: 'wrap' },
+  brand: { display: 'flex', alignItems: 'center', gap: 12 },
+  title: { margin: 0, fontSize: 22, letterSpacing: 0, color: '#f8fbff' },
+  subtitle: { color: '#8a94a7', fontSize: 13, marginTop: 2 },
+  headerActions: { display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' },
+  rolePill: { border: '1px solid #2b3347', borderRadius: 6, padding: '5px 9px', color: '#00e5ff', fontSize: 12, textTransform: 'uppercase' },
+  userName: { color: '#aeb8ca', fontSize: 14 },
+  logoutButton: { display: 'inline-flex', alignItems: 'center', gap: 7, background: '#191e2b', color: '#d6deed', border: '1px solid #2b3347', borderRadius: 7, padding: '9px 12px', cursor: 'pointer' },
+  main: { padding: 28, maxWidth: 1320, margin: '0 auto' },
+  stats: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 14, marginBottom: 22 },
+  statCard: { background: '#111318', border: '1px solid #232838', borderRadius: 8, padding: 16, display: 'flex', alignItems: 'center', gap: 13 },
+  statIcon: { width: 38, height: 38, border: '1px solid #2b3347', borderRadius: 8, display: 'grid', placeItems: 'center', background: '#0d1017' },
+  statValue: { color: '#f8fbff', fontSize: 25, fontWeight: 800 },
+  statLabel: { color: '#8a94a7', fontSize: 13, marginTop: 2 },
+  tabs: { display: 'flex', gap: 4, borderBottom: '1px solid #232838', marginBottom: 22, overflowX: 'auto' },
+  tab: { display: 'inline-flex', alignItems: 'center', gap: 7, background: 'transparent', border: 0, borderBottom: '2px solid transparent', color: '#8a94a7', padding: '12px 15px', cursor: 'pointer', whiteSpace: 'nowrap' },
+  tabActive: { color: '#00e5ff', borderBottomColor: '#00e5ff' },
+  panel: { minHeight: 360 },
+  sectionHead: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, marginBottom: 16, flexWrap: 'wrap' },
+  sectionTitle: { margin: 0, color: '#f8fbff', fontSize: 18 },
+  grid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(260px, 1fr))', gap: 14 },
+  itemCard: { background: '#111318', border: '1px solid #232838', borderRadius: 8, padding: 16 },
+  rowCard: { background: '#111318', border: '1px solid #232838', borderLeft: '3px solid #374151', borderRadius: 8, padding: 14, marginBottom: 10 },
+  rowBetween: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
+  itemTitleWrap: { display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 },
+  itemTitle: { color: '#f8fbff', fontSize: 14, fontWeight: 700, overflowWrap: 'anywhere' },
+  statusPill: { fontSize: 11, fontWeight: 800, border: '1px solid #2b3347', borderRadius: 6, padding: '4px 8px', whiteSpace: 'nowrap' },
+  metaLine: { color: '#8a94a7', fontSize: 13, marginTop: 7, overflowWrap: 'anywhere' },
+  subtleLine: { color: '#667085', fontSize: 12, marginTop: 9 },
+  message: { color: '#b7c0d1', fontSize: 13, marginTop: 8, lineHeight: 1.45 },
+  actions: { display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 14 },
+  formBar: { background: '#111318', border: '1px solid #232838', borderRadius: 8, padding: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 10, marginBottom: 18 },
+  input: { minWidth: 0, background: '#0a0c10', border: '1px solid #2b3347', borderRadius: 7, padding: '10px 12px', color: '#d6deed', outline: 'none' },
+  select: { minWidth: 130, background: '#0a0c10', border: '1px solid #2b3347', borderRadius: 7, padding: '9px 10px', color: '#d6deed', outline: 'none' },
+  primaryButton: { display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 7, background: '#00e5ff', color: '#061014', border: 0, borderRadius: 7, padding: '10px 13px', fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap' },
+  smallButton: { display: 'inline-flex', alignItems: 'center', gap: 6, background: '#192131', color: '#d6deed', border: '1px solid #2b3347', borderRadius: 7, padding: '7px 10px', cursor: 'pointer' },
+  iconButton: { width: 36, height: 36, display: 'inline-grid', placeItems: 'center', background: '#191e2b', color: '#d6deed', border: '1px solid #2b3347', borderRadius: 7, cursor: 'pointer' },
+  iconDanger: { color: '#fb7185' },
+  disabled: { opacity: 0.55, cursor: 'not-allowed' },
+  empty: { color: '#8a94a7', textAlign: 'center', padding: 42, border: '1px dashed #2b3347', borderRadius: 8, background: '#0d1017' },
+  reportGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 14 },
+  reportButton: { minHeight: 92, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10, background: '#111318', color: '#f8fbff', border: '1px solid #2b3347', borderRadius: 8, cursor: 'pointer', fontWeight: 800 },
+  ruleRow: { background: '#111318', border: '1px solid #232838', borderRadius: 8, padding: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12, alignItems: 'center', marginBottom: 10 },
+  userRow: { background: '#111318', border: '1px solid #232838', borderRadius: 8, padding: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12, alignItems: 'center', marginBottom: 10 },
+  toggle: { color: '#b7c0d1', fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 7, whiteSpace: 'nowrap' }
 };

@@ -1,18 +1,15 @@
-// src/services/alertService.js
 const nodemailer = require('nodemailer');
-const { Alert } = require('../models');
+const { Alert, AlertConfig } = require('../models');
 
-let io; // Socket.io instance, injected at startup
+let io;
 
-// ─── Inject socket.io instance ────────────────────────────────────────────────
 const setSocketIO = (socketInstance) => {
   io = socketInstance;
 };
 
-// ─── Email transporter ────────────────────────────────────────────────────────
 const transporter = nodemailer.createTransport({
   host: process.env.EMAIL_HOST,
-  port: parseInt(process.env.EMAIL_PORT) || 587,
+  port: parseInt(process.env.EMAIL_PORT, 10) || 587,
   secure: false,
   auth: {
     user: process.env.EMAIL_USER,
@@ -20,40 +17,36 @@ const transporter = nodemailer.createTransport({
   }
 });
 
-// ─── Main alert function ──────────────────────────────────────────────────────
 const sendAlert = async ({ type, message, severity = 'HIGH', camera_id = null }) => {
   try {
-    // 1. Save to database
-    const alert = await Alert.create({ type, message, severity, camera_id });
+    const config = await AlertConfig.findOne({ where: { alert_type: type } });
+    if (config && !config.enabled) return null;
 
-    // 2. Push real-time notification via WebSocket to dashboard
-    if (io) {
+    const finalSeverity = config?.severity || severity;
+    const alert = await Alert.create({ type, message, severity: finalSeverity, camera_id });
+
+    if (io && config?.socket_enabled !== false) {
       io.emit('new_alert', {
         id: alert.id,
         type,
         message,
-        severity,
+        severity: finalSeverity,
         camera_id,
-        timestamp: new Date()
+        sent_at: alert.sent_at
       });
     }
 
-    // 3. Send email notification
-    if (process.env.EMAIL_USER && process.env.ALERT_RECIPIENT) {
-      const severityEmoji = {
-        LOW: 'ℹ️', MEDIUM: '⚠️', HIGH: '🚨', CRITICAL: '🔴'
-      }[severity] || '🔔';
-
+    if (config?.email_enabled !== false && process.env.EMAIL_USER && process.env.ALERT_RECIPIENT) {
       await transporter.sendMail({
         from: `"CCTV Monitor" <${process.env.EMAIL_USER}>`,
         to: process.env.ALERT_RECIPIENT,
-        subject: `${severityEmoji} [${severity}] CCTV Alert: ${type}`,
+        subject: `[${finalSeverity}] CCTV Alert: ${type}`,
         html: `
           <div style="font-family:sans-serif;max-width:600px">
-            <h2 style="color:#dc2626">🔒 Smart CCTV Alert</h2>
+            <h2>Smart CCTV Alert</h2>
             <table style="width:100%;border-collapse:collapse">
               <tr><td style="padding:8px;font-weight:bold">Type</td><td>${type}</td></tr>
-              <tr><td style="padding:8px;font-weight:bold">Severity</td><td>${severity}</td></tr>
+              <tr><td style="padding:8px;font-weight:bold">Severity</td><td>${finalSeverity}</td></tr>
               <tr><td style="padding:8px;font-weight:bold">Message</td><td>${message}</td></tr>
               <tr><td style="padding:8px;font-weight:bold">Time</td><td>${new Date().toISOString()}</td></tr>
               ${camera_id ? `<tr><td style="padding:8px;font-weight:bold">Camera ID</td><td>${camera_id}</td></tr>` : ''}
@@ -64,10 +57,11 @@ const sendAlert = async ({ type, message, severity = 'HIGH', camera_id = null })
       });
     }
 
-    console.log(`🔔 Alert sent: [${severity}] ${type} - ${message}`);
+    console.log(`Alert sent: [${finalSeverity}] ${type} - ${message}`);
     return alert;
   } catch (error) {
-    console.error('❌ Alert service error:', error.message);
+    console.error('Alert service error:', error.message);
+    return null;
   }
 };
 

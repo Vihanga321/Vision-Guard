@@ -1,25 +1,31 @@
 {
-  "name": "cctv-frontend",
+  "name": "cctv-backend",
   "version": "1.0.0",
   "private": true,
-  "dependencies": {
-    "react": "^18.2.0",
-    "react-dom": "^18.2.0",
-    "react-scripts": "5.0.1",
-    "react-router-dom": "^6.21.1",
-    "axios": "^1.6.5",
-    "socket.io-client": "^4.7.2",
-    "recharts": "^2.10.3",
-    "lucide-react": "^0.309.0",
-    "react-hot-toast": "^2.4.1"
-  },
+  "main": "src/server.js",
   "scripts": {
-    "start": "react-scripts start",
-    "build": "react-scripts build"
+    "start": "node src/server.js",
+    "dev": "nodemon src/server.js",
+    "create-admin": "node src/scripts/createAdmin.js"
   },
-  "proxy": "http://localhost:5000",
-  "browserslist": {
-    "production": [">0.2%", "not dead"],
-    "development": ["last 1 chrome version"]
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cors": "^2.8.5",
+    "dotenv": "^16.4.7",
+    "express": "^4.18.2",
+    "helmet": "^7.1.0",
+    "jsonwebtoken": "^9.0.2",
+    "json2csv": "^6.0.0-alpha.2",
+    "morgan": "^1.10.0",
+    "mysql2": "^3.12.0",
+    "node-cron": "^3.0.3",
+    "nodemailer": "^6.10.0",
+    "pdfkit": "^0.15.2",
+    "ping": "^0.4.4",
+    "sequelize": "^6.37.5",
+    "socket.io": "^4.8.1"
+  },
+  "devDependencies": {
+    "nodemon": "^3.1.9"
   }
 }
