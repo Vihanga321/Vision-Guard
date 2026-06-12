@@ -4,12 +4,16 @@ const PDFDocument = require('pdfkit');
 const { Parser } = require('json2csv');
 const { Alert, CameraLog, AccessAttempt, Camera } = require('../models');
 const { authenticate, requireRole } = require('../middleware/auth');
+const { writeAudit } = require('../services/auditService');
 const { Op } = require('sequelize');
 
 // Helper: get date range from query params (default: last 30 days)
 const getDateRange = (req) => {
   const to   = req.query.to   ? new Date(req.query.to)   : new Date();
   const from = req.query.from ? new Date(req.query.from) : new Date(Date.now() - 30 * 86400000);
+  if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime()) || from > to) {
+    throw new Error('INVALID_DATE_RANGE');
+  }
   return { from, to };
 };
 
@@ -17,6 +21,9 @@ const getDateRange = (req) => {
 router.get('/export', authenticate, requireRole('operator'), async (req, res) => {
   try {
     const { format = 'csv' } = req.query;
+    if (!['csv', 'pdf'].includes(format)) {
+      return res.status(400).json({ error: 'Invalid format. Use csv or pdf' });
+    }
     const { from, to } = getDateRange(req);
 
     const alerts = await Alert.findAll({
@@ -39,6 +46,13 @@ router.get('/export', authenticate, requireRole('operator'), async (req, res) =>
       const csv = parser.parse(rows);
       res.setHeader('Content-Type', 'text/csv');
       res.setHeader('Content-Disposition', `attachment; filename="alerts_report_${Date.now()}.csv"`);
+      await writeAudit({
+        req,
+        action: 'REPORT_EXPORT',
+        resourceType: 'REPORT',
+        resourceId: 'alerts-csv',
+        details: { from, to, rowCount: rows.length }
+      });
       return res.send(csv);
     }
 
@@ -47,6 +61,13 @@ router.get('/export', authenticate, requireRole('operator'), async (req, res) =>
       res.setHeader('Content-Type', 'application/pdf');
       res.setHeader('Content-Disposition', `attachment; filename="alerts_report_${Date.now()}.pdf"`);
       doc.pipe(res);
+      await writeAudit({
+        req,
+        action: 'REPORT_EXPORT',
+        resourceType: 'REPORT',
+        resourceId: 'alerts-pdf',
+        details: { from, to, rowCount: rows.length }
+      });
 
       // Header
       doc.fontSize(18).font('Helvetica-Bold').text('Smart CCTV Monitoring System', { align: 'center' });
@@ -77,9 +98,11 @@ router.get('/export', authenticate, requireRole('operator'), async (req, res) =>
       return;
     }
 
-    res.status(400).json({ error: 'Invalid format. Use ?format=csv or ?format=pdf' });
   } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (err.message === 'INVALID_DATE_RANGE') {
+      return res.status(400).json({ error: 'Invalid date range' });
+    }
+    res.status(500).json({ error: 'Unable to export report' });
   }
 });
 
@@ -97,7 +120,12 @@ router.get('/summary', authenticate, async (req, res) => {
     ]);
 
     res.json({ totalAlerts, criticalAlerts, totalCameras, offlineCameras, period: { from, to } });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) {
+    if (err.message === 'INVALID_DATE_RANGE') {
+      return res.status(400).json({ error: 'Invalid date range' });
+    }
+    res.status(500).json({ error: 'Unable to load report summary' });
+  }
 });
 
 module.exports = router;

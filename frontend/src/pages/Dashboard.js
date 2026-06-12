@@ -10,6 +10,8 @@ import {
   Download,
   Edit3,
   FileText,
+  History,
+  Lock,
   LogOut,
   Network,
   Plus,
@@ -23,6 +25,7 @@ import {
   X
 } from 'lucide-react';
 import api from '../services/api';
+import { getToken } from '../services/session';
 import { useAuth } from '../context/AuthContext';
 
 const SOCKET_URL = process.env.REACT_APP_SOCKET_URL || 'http://localhost:5000';
@@ -131,6 +134,31 @@ function NetworkRow({ item }) {
   );
 }
 
+function AuditRow({ item }) {
+  let details = null;
+  try {
+    details = item.details ? JSON.parse(item.details) : null;
+  } catch {
+    details = null;
+  }
+  return (
+    <div style={{ ...styles.rowCard, borderLeftColor: item.outcome === 'SUCCESS' ? '#22c55e' : '#ef4444' }}>
+      <div style={styles.rowBetween}>
+        <div style={styles.itemTitleWrap}>
+          <History size={17} color="#00e5ff" />
+          <span style={styles.itemTitle}>{item.action.replace(/_/g, ' ')}</span>
+        </div>
+        <span style={{ ...styles.statusPill, color: item.outcome === 'SUCCESS' ? '#22c55e' : '#ef4444' }}>
+          {item.outcome}
+        </span>
+      </div>
+      <div style={styles.metaLine}>{item.resource_type}{item.resource_id ? ` #${item.resource_id}` : ''} | {item.ip_address}</div>
+      {details && <div style={styles.message}>{Object.keys(details).join(', ')}</div>}
+      <div style={styles.subtleLine}>{new Date(item.performed_at).toLocaleString()}</div>
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const { user, logout } = useAuth();
   const isAdmin = user?.role === 'admin';
@@ -144,6 +172,9 @@ export default function Dashboard() {
   const [network, setNetwork] = useState([]);
   const [users, setUsers] = useState([]);
   const [configs, setConfigs] = useState([]);
+  const [securitySummary, setSecuritySummary] = useState({});
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [loginAttempts, setLoginAttempts] = useState([]);
 
   const [showCameraForm, setShowCameraForm] = useState(false);
   const [editingCameraId, setEditingCameraId] = useState(null);
@@ -158,6 +189,7 @@ export default function Dashboard() {
     ];
     if (canOperate) base.push({ id: 'reports', label: 'Reports', icon: FileText });
     if (canOperate) base.push({ id: 'rules', label: 'Alert Rules', icon: Settings });
+    if (canOperate) base.push({ id: 'security', label: 'Security', icon: Lock });
     if (isAdmin) base.push({ id: 'users', label: 'Users', icon: Users });
     return base;
   }, [canOperate, isAdmin]);
@@ -178,13 +210,23 @@ export default function Dashboard() {
       setSummary(sumRes.data);
 
       if (canOperate) {
-        const configRes = await api.get('/alerts/config');
+        const [configRes, securityRes] = await Promise.all([
+          api.get('/alerts/config'),
+          api.get('/security/summary')
+        ]);
         setConfigs(configRes.data);
+        setSecuritySummary(securityRes.data);
       }
 
       if (isAdmin) {
-        const usersRes = await api.get('/users');
+        const [usersRes, auditRes, attemptsRes] = await Promise.all([
+          api.get('/users'),
+          api.get('/security/audit-logs?limit=50'),
+          api.get('/security/login-attempts?limit=50')
+        ]);
         setUsers(usersRes.data);
+        setAuditLogs(auditRes.data);
+        setLoginAttempts(attemptsRes.data);
       }
     } catch (err) {
       toast.error(err.response?.data?.error || 'Failed to load dashboard data');
@@ -203,7 +245,10 @@ export default function Dashboard() {
   }, []);
 
   useEffect(() => {
-    const socket = io(SOCKET_URL);
+    const socket = io(SOCKET_URL, {
+      auth: { token: getToken() },
+      transports: ['websocket', 'polling']
+    });
     socket.on('new_alert', (alert) => {
       setAlerts((prev) => [alert, ...prev.slice(0, 49)]);
       toast.error(`${String(alert.type || '').replace(/_/g, ' ')}: ${alert.message}`, { duration: 6000 });
@@ -301,6 +346,16 @@ export default function Dashboard() {
       fetchData();
     } catch (err) {
       toast.error(err.response?.data?.error || 'User delete failed');
+    }
+  };
+
+  const unlockUser = async (id) => {
+    try {
+      await api.put(`/users/${id}`, { unlock: true });
+      toast.success('Account unlocked');
+      fetchData();
+    } catch (err) {
+      toast.error(err.response?.data?.error || 'Account unlock failed');
     }
   };
 
@@ -431,6 +486,44 @@ export default function Dashboard() {
             </>
           )}
 
+          {tab === 'security' && canOperate && (
+            <>
+              <div style={styles.sectionHead}><h2 style={styles.sectionTitle}>Security Activity</h2></div>
+              <div style={styles.stats}>
+                <StatTile icon={Lock} label="Locked Accounts" value={securitySummary.lockedAccounts || 0} color="#ef4444" />
+                <StatTile icon={AlertTriangle} label="Failed Logins (24h)" value={securitySummary.failedLogins || 0} color="#f97316" />
+                <StatTile icon={Shield} label="Blocked Requests (24h)" value={securitySummary.blockedRequests || 0} color="#eab308" />
+                <StatTile icon={History} label="Audit Events (24h)" value={securitySummary.auditEvents || 0} color="#00e5ff" />
+              </div>
+
+              {isAdmin && (
+                <div style={styles.securityColumns}>
+                  <div>
+                    <h3 style={styles.columnTitle}>Audit Log</h3>
+                    {auditLogs.map((item) => <AuditRow key={item.id} item={item} />)}
+                    {auditLogs.length === 0 && <div style={styles.empty}>No audit events found.</div>}
+                  </div>
+                  <div>
+                    <h3 style={styles.columnTitle}>Login Attempts</h3>
+                    {loginAttempts.map((attempt) => (
+                      <div key={attempt.id} style={{ ...styles.rowCard, borderLeftColor: attempt.success ? '#22c55e' : '#ef4444' }}>
+                        <div style={styles.rowBetween}>
+                          <div style={styles.itemTitle}>{attempt.email}</div>
+                          <span style={{ ...styles.statusPill, color: attempt.success ? '#22c55e' : '#ef4444' }}>
+                            {attempt.success ? 'SUCCESS' : attempt.reason}
+                          </span>
+                        </div>
+                        <div style={styles.metaLine}>{attempt.ip_address}</div>
+                        <div style={styles.subtleLine}>{new Date(attempt.attempted_at).toLocaleString()}</div>
+                      </div>
+                    ))}
+                    {loginAttempts.length === 0 && <div style={styles.empty}>No login attempts found.</div>}
+                  </div>
+                </div>
+              )}
+            </>
+          )}
+
           {tab === 'users' && isAdmin && (
             <>
               <div style={styles.sectionHead}><h2 style={styles.sectionTitle}>Users and Roles</h2></div>
@@ -451,6 +544,9 @@ export default function Dashboard() {
                   <div>
                     <div style={styles.itemTitle}>{account.name}</div>
                     <div style={styles.metaLine}>{account.email}</div>
+                    {account.locked_until && new Date(account.locked_until) > new Date() && (
+                      <div style={{ ...styles.metaLine, color: '#ef4444' }}>Locked</div>
+                    )}
                   </div>
                   <select style={styles.select} value={account.role} onChange={(e) => updateUser(account.id, { role: e.target.value })}>
                     <option value="viewer">viewer</option>
@@ -458,6 +554,9 @@ export default function Dashboard() {
                     <option value="admin">admin</option>
                   </select>
                   <label style={styles.toggle}><input type="checkbox" checked={account.is_active} onChange={(e) => updateUser(account.id, { is_active: e.target.checked })} /> Active</label>
+                  {account.locked_until && new Date(account.locked_until) > new Date() && (
+                    <button style={styles.smallButton} onClick={() => unlockUser(account.id)}>Unlock</button>
+                  )}
                   <IconButton title="Delete user" danger onClick={() => deleteUser(account.id)}><Trash2 size={16} /></IconButton>
                 </div>
               ))}
@@ -515,5 +614,7 @@ const styles = {
   reportButton: { minHeight: 92, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10, background: '#111318', color: '#f8fbff', border: '1px solid #2b3347', borderRadius: 8, cursor: 'pointer', fontWeight: 800 },
   ruleRow: { background: '#111318', border: '1px solid #232838', borderRadius: 8, padding: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12, alignItems: 'center', marginBottom: 10 },
   userRow: { background: '#111318', border: '1px solid #232838', borderRadius: 8, padding: 14, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(140px, 1fr))', gap: 12, alignItems: 'center', marginBottom: 10 },
-  toggle: { color: '#b7c0d1', fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 7, whiteSpace: 'nowrap' }
+  toggle: { color: '#b7c0d1', fontSize: 13, display: 'inline-flex', alignItems: 'center', gap: 7, whiteSpace: 'nowrap' },
+  securityColumns: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 18 },
+  columnTitle: { color: '#f8fbff', fontSize: 15, margin: '0 0 12px' }
 };

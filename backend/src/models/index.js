@@ -7,7 +7,12 @@ const User = sequelize.define('User', {
   email: { type: DataTypes.STRING(150), allowNull: false, unique: true, validate: { isEmail: true } },
   password_hash: { type: DataTypes.STRING, allowNull: false },
   role: { type: DataTypes.ENUM('admin', 'operator', 'viewer'), allowNull: false, defaultValue: 'viewer' },
-  is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true }
+  is_active: { type: DataTypes.BOOLEAN, allowNull: false, defaultValue: true },
+  failed_login_attempts: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 0 },
+  locked_until: { type: DataTypes.DATE, allowNull: true },
+  last_login_at: { type: DataTypes.DATE, allowNull: true },
+  password_changed_at: { type: DataTypes.DATE, allowNull: true },
+  token_version: { type: DataTypes.INTEGER.UNSIGNED, allowNull: false, defaultValue: 0 }
 }, {
   tableName: 'users',
   underscored: true
@@ -95,11 +100,55 @@ const AlertConfig = sequelize.define('AlertConfig', {
   underscored: true
 });
 
+const LoginAttempt = sequelize.define('LoginAttempt', {
+  id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
+  user_id: { type: DataTypes.INTEGER, allowNull: true },
+  email: { type: DataTypes.STRING(150), allowNull: false },
+  ip_address: { type: DataTypes.STRING(45), allowNull: false },
+  success: { type: DataTypes.BOOLEAN, allowNull: false },
+  reason: { type: DataTypes.STRING(80), allowNull: false },
+  attempted_at: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW }
+}, {
+  tableName: 'login_attempts',
+  timestamps: false,
+  underscored: true,
+  indexes: [
+    { fields: ['email', 'attempted_at'] },
+    { fields: ['ip_address', 'attempted_at'] }
+  ]
+});
+
+const AuditLog = sequelize.define('AuditLog', {
+  id: { type: DataTypes.INTEGER, autoIncrement: true, primaryKey: true },
+  user_id: { type: DataTypes.INTEGER, allowNull: true },
+  action: { type: DataTypes.STRING(80), allowNull: false },
+  resource_type: { type: DataTypes.STRING(80), allowNull: false },
+  resource_id: { type: DataTypes.STRING(80), allowNull: true },
+  outcome: { type: DataTypes.ENUM('SUCCESS', 'FAILURE'), allowNull: false },
+  ip_address: { type: DataTypes.STRING(45), allowNull: false },
+  details: { type: DataTypes.TEXT, allowNull: true },
+  performed_at: { type: DataTypes.DATE, allowNull: false, defaultValue: DataTypes.NOW }
+}, {
+  tableName: 'audit_logs',
+  timestamps: false,
+  underscored: true,
+  indexes: [
+    { fields: ['user_id', 'performed_at'] },
+    { fields: ['action', 'performed_at'] }
+  ]
+});
+
 Camera.hasMany(CameraLog, { foreignKey: 'camera_id', onDelete: 'CASCADE' });
 CameraLog.belongsTo(Camera, { foreignKey: 'camera_id' });
 
 Camera.hasMany(Alert, { foreignKey: 'camera_id', onDelete: 'SET NULL' });
 Alert.belongsTo(Camera, { foreignKey: 'camera_id' });
+
+User.hasMany(LoginAttempt, { foreignKey: 'user_id', onDelete: 'SET NULL' });
+LoginAttempt.belongsTo(User, { foreignKey: 'user_id' });
+
+User.hasMany(AuditLog, { foreignKey: 'user_id', onDelete: 'SET NULL' });
+AuditLog.belongsTo(User, { foreignKey: 'user_id' });
 
 module.exports = {
   sequelize,
@@ -109,5 +158,7 @@ module.exports = {
   Alert,
   NetworkActivity,
   AccessAttempt,
-  AlertConfig
+  AlertConfig,
+  LoginAttempt,
+  AuditLog
 };

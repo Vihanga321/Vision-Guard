@@ -59,7 +59,7 @@ npm install
 
 ```powershell
 cd ..\backend
-npm run create-admin -- "Admin User" admin@example.com password123
+npm run create-admin -- "Admin User" admin@example.com Strong@Password123
 ```
 
 5. Run the project:
@@ -114,3 +114,30 @@ Log in with the admin account from step 4.
 - Camera control routes use `IP_WHITELIST` from `backend/.env`.
 - Report downloads require an operator or admin account.
 - Email alerts only send when SMTP settings and `ALERT_RECIPIENT` are configured.
+
+## Security Layers
+
+- Passwords use bcrypt with cost factor 12.
+- Password policy requires uppercase, lowercase, number, symbol, and 8-72 characters.
+- Accounts lock for 15 minutes after five consecutive failed login attempts.
+- JWT access tokens expire after eight hours and include issuer/audience validation.
+- Role, password, and account-status changes invalidate existing tokens.
+- Public registration always creates a `viewer`; only admins can promote roles.
+- API and authentication endpoints use separate rate limits.
+- Socket.IO connections require a valid JWT.
+- Camera control routes require both role authorization and an IP whitelist.
+- Sensitive mutations are recorded in `audit_logs`.
+- Login attempts are recorded in `login_attempts`.
+- Request payloads are size-limited and HTTP parameter pollution is blocked.
+- Helmet security headers, strict CORS, and no-store caching are enabled.
+- Production mode rejects non-HTTPS requests.
+
+For production TLS behind a trusted reverse proxy:
+
+```text
+NODE_ENV=production
+TRUST_PROXY=true
+FRONTEND_ORIGIN=https://your-dashboard.example
+```
+
+Configure the reverse proxy for TLS 1.2 or newer and forward the original protocol.

@@ -1,5 +1,5 @@
-const jwt = require('jsonwebtoken');
 const { User } = require('../models');
+const { verifyAccessToken } = require('../utils/token');
 
 const authenticate = async (req, res, next) => {
   try {
@@ -10,16 +10,21 @@ const authenticate = async (req, res, next) => {
       return res.status(401).json({ error: 'Authentication required' });
     }
 
-    const payload = jwt.verify(token, process.env.JWT_SECRET);
+    const payload = verifyAccessToken(token);
     const user = await User.findByPk(payload.id, {
-      attributes: ['id', 'name', 'email', 'role', 'is_active']
+      attributes: ['id', 'name', 'email', 'role', 'is_active', 'token_version']
     });
 
-    if (!user || !user.is_active) {
-      return res.status(401).json({ error: 'Invalid or inactive user' });
+    if (
+      !user ||
+      !user.is_active ||
+      user.token_version !== payload.tokenVersion
+    ) {
+      return res.status(401).json({ error: 'Invalid or inactive session' });
     }
 
     req.user = user;
+    req.auth = payload;
     next();
   } catch (error) {
     return res.status(401).json({ error: 'Invalid or expired token' });

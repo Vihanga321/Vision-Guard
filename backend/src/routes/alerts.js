@@ -1,6 +1,8 @@
 const router = require('express').Router();
 const { Alert, AlertConfig } = require('../models');
 const { authenticate, requireRole } = require('../middleware/auth');
+const { writeAudit } = require('../services/auditService');
+const { parseLimit, validateSeverity } = require('../utils/validation');
 
 const DEFAULT_ALERT_CONFIGS = [
   { alert_type: 'CAMERA_OFFLINE', severity: 'HIGH', enabled: true, email_enabled: true, socket_enabled: true },
@@ -22,18 +24,21 @@ const ensureDefaultConfigs = async () => {
 // GET /api/alerts
 router.get('/', authenticate, async (req, res) => {
   try {
-    const { limit = 50, type, severity } = req.query;
+    const { type, severity } = req.query;
     const where = {};
     if (type) where.type = type;
-    if (severity) where.severity = severity;
+    if (severity) {
+      if (!validateSeverity(severity)) return res.status(400).json({ error: 'Invalid severity' });
+      where.severity = severity;
+    }
 
     const alerts = await Alert.findAll({
       where,
       order: [['sent_at', 'DESC']],
-      limit: parseInt(limit, 10)
+      limit: parseLimit(req.query.limit, 50, 200)
     });
     res.json(alerts);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Unable to load alerts' }); }
 });
 
 // GET /api/alerts/config
@@ -49,23 +54,51 @@ router.get('/config', authenticate, requireRole('operator'), async (req, res) =>
 router.put('/config/:type', authenticate, requireRole('admin'), async (req, res) => {
   try {
     await ensureDefaultConfigs();
-    const { enabled, severity, email_enabled, socket_enabled } = req.body;
     const config = await AlertConfig.findOne({ where: { alert_type: req.params.type } });
     if (!config) return res.status(404).json({ error: 'Alert config not found' });
 
-    await config.update({ enabled, severity, email_enabled, socket_enabled });
+    const updates = {};
+    for (const field of ['enabled', 'email_enabled', 'socket_enabled']) {
+      if (req.body[field] !== undefined) {
+        if (typeof req.body[field] !== 'boolean') {
+          return res.status(400).json({ error: `${field} must be boolean` });
+        }
+        updates[field] = req.body[field];
+      }
+    }
+    if (req.body.severity !== undefined) {
+      if (!validateSeverity(req.body.severity)) {
+        return res.status(400).json({ error: 'Invalid severity' });
+      }
+      updates.severity = req.body.severity;
+    }
+
+    await config.update(updates);
+    await writeAudit({
+      req,
+      action: 'ALERT_CONFIG_UPDATE',
+      resourceType: 'ALERT_CONFIG',
+      resourceId: config.alert_type,
+      details: { changedFields: Object.keys(updates) }
+    });
     res.json(config);
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Unable to update alert config' }); }
 });
 
 // PUT /api/alerts/:id/acknowledge
-router.put('/:id/acknowledge', authenticate, async (req, res) => {
+router.put('/:id/acknowledge', authenticate, requireRole('operator'), async (req, res) => {
   try {
     const alert = await Alert.findByPk(req.params.id);
     if (!alert) return res.status(404).json({ error: 'Alert not found' });
     await alert.update({ acknowledged: true });
+    await writeAudit({
+      req,
+      action: 'ALERT_ACKNOWLEDGE',
+      resourceType: 'ALERT',
+      resourceId: alert.id
+    });
     res.json({ message: 'Alert acknowledged' });
-  } catch (err) { res.status(500).json({ error: err.message }); }
+  } catch (err) { res.status(500).json({ error: 'Unable to acknowledge alert' }); }
 });
 
 module.exports = router;

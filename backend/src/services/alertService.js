@@ -3,6 +3,13 @@ const { Alert, AlertConfig } = require('../models');
 
 let io;
 
+const escapeHtml = (value) => String(value)
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+  .replace(/'/g, '&#039;');
+
 const setSocketIO = (socketInstance) => {
   io = socketInstance;
 };
@@ -37,6 +44,11 @@ const sendAlert = async ({ type, message, severity = 'HIGH', camera_id = null })
     }
 
     if (config?.email_enabled !== false && process.env.EMAIL_USER && process.env.ALERT_RECIPIENT) {
+      const safeType = escapeHtml(type);
+      const safeSeverity = escapeHtml(finalSeverity);
+      const safeMessage = escapeHtml(message);
+      const safeCameraId = camera_id ? escapeHtml(camera_id) : null;
+
       await transporter.sendMail({
         from: `"CCTV Monitor" <${process.env.EMAIL_USER}>`,
         to: process.env.ALERT_RECIPIENT,
@@ -45,11 +57,11 @@ const sendAlert = async ({ type, message, severity = 'HIGH', camera_id = null })
           <div style="font-family:sans-serif;max-width:600px">
             <h2>Smart CCTV Alert</h2>
             <table style="width:100%;border-collapse:collapse">
-              <tr><td style="padding:8px;font-weight:bold">Type</td><td>${type}</td></tr>
-              <tr><td style="padding:8px;font-weight:bold">Severity</td><td>${finalSeverity}</td></tr>
-              <tr><td style="padding:8px;font-weight:bold">Message</td><td>${message}</td></tr>
+              <tr><td style="padding:8px;font-weight:bold">Type</td><td>${safeType}</td></tr>
+              <tr><td style="padding:8px;font-weight:bold">Severity</td><td>${safeSeverity}</td></tr>
+              <tr><td style="padding:8px;font-weight:bold">Message</td><td>${safeMessage}</td></tr>
               <tr><td style="padding:8px;font-weight:bold">Time</td><td>${new Date().toISOString()}</td></tr>
-              ${camera_id ? `<tr><td style="padding:8px;font-weight:bold">Camera ID</td><td>${camera_id}</td></tr>` : ''}
+              ${safeCameraId ? `<tr><td style="padding:8px;font-weight:bold">Camera ID</td><td>${safeCameraId}</td></tr>` : ''}
             </table>
             <p style="color:#6b7280;font-size:12px">Sent by Smart CCTV Monitoring System</p>
           </div>

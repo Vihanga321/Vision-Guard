@@ -1,14 +1,6 @@
 const { AccessAttempt, NetworkActivity } = require('../models');
 const { sendAlert } = require('../services/alertService');
-
-const getClientIp = (req) => {
-  const clientIp =
-    req.headers['x-forwarded-for']?.split(',')[0].trim() ||
-    req.socket.remoteAddress ||
-    '0.0.0.0';
-
-  return clientIp === '::1' ? '127.0.0.1' : clientIp.replace('::ffff:', '');
-};
+const { getClientIp } = require('../utils/request');
 
 const ipWhitelist = (req, res, next) => {
   const rawList = process.env.IP_WHITELIST || '127.0.0.1';
@@ -64,4 +56,4 @@ const portScanDetector = (req, res, next) => {
   next();
 };
 
-module.exports = { ipWhitelist, portScanDetector };
+module.exports = { ipWhitelist, portScanDetector, getClientIp };
